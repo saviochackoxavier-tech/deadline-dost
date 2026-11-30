@@ -155,7 +155,7 @@ export default function Dashboard({ onNewMission, onEditMission, onNavigate }) {
             <Panel className="p-4 sm:p-5">
               <EmptyState
                 icon="target"
-                title="No missions yet. Deploy your first mission."
+                title="No missions yet. Add your first mission."
                 description="Add an assignment, exam, project or lab record and the dashboard will build itself around your real deadlines."
                 action={
                   <div className="flex flex-col gap-2 sm:flex-row">
