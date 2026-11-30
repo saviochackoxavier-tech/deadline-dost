@@ -14,6 +14,18 @@ const EXAMPLE = `Class group 9:41 pm — please note:
 - CN unit test on 30 Nov
 * Mini project review tomorrow`;
 
+/** Standard subjects offered before falling back to a custom one. */
+const SUBJECT_OPTIONS = [
+  'Computer Science',
+  'Machine Learning',
+  'Quantitative Aptitude',
+  'General Studies',
+  'Project',
+  'Other',
+];
+
+const CUSTOM_SUBJECT = '__custom';
+
 const EMPTY_DRAFT = {
   title: '',
   subject: '',
@@ -30,7 +42,7 @@ function confidenceClasses(confidence) {
 
 /**
  * "AI Magic Paste": paste a messy notice, preview the parsed missions, edit or
- * uncheck any card, then deploy them all in one commit. Everything runs locally
+ * uncheck any card, then add them all in one commit. Everything runs locally
  * unless the student saved a Gemini key and presses Cloud Enhance.
  */
 export default function MagicPaste({ compact = false, onDeployed = null }) {
@@ -105,13 +117,13 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
       .map((draft) => ({ ...draft, subtasks: generateTacticalSteps(draft, todayKey()) }));
 
     if (payload.length === 0) {
-      setError('Tick at least one mission to deploy.');
+      setError('Tick at least one mission to add.');
       return;
     }
 
     const result = addMissions(payload);
     if (result.created.length === 0) {
-      setError('Nothing could be deployed. Check the title, subject and date on each card.');
+      setError('Nothing could be added. Check the title, subject and date on each card.');
       return;
     }
 
@@ -156,13 +168,23 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
           <Icon name="sparkles" className="h-3.5 w-3.5" />
           {busy ? 'Working…' : 'Parse locally'}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={handleCloud} disabled={busy || !raw.trim()}>
-          Cloud Enhance
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={handleCloud}
+          disabled={busy || !raw.trim()}
+          title="Optional. Uses your own Gemini key, which is saved only in this browser's storage and sent nowhere except Google's API when you press this button."
+        >
+          Cloud Enhance (BYOK)
         </button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setRaw(EXAMPLE); resetPreview(); }}>
           Use example
         </button>
       </div>
+      <p className="text-[11px] leading-relaxed text-muted">
+        Cloud Enhance (BYOK) is optional. Your key stays in this browser&apos;s local storage and is never sent
+        anywhere except Google&apos;s API for the request you trigger here.
+      </p>
 
       {note ? <p className="text-[11px] font-medium text-gold">{note}</p> : null}
 
@@ -203,23 +225,55 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="sr-only" htmlFor={`ai-subject-${index}`}>
-                          Mission {index + 1} subject
-                        </label>
-                        <input
-                          id={`ai-subject-${index}`}
-                          type="text"
-                          className="field py-1.5 text-xs"
-                          value={draft.subject}
-                          maxLength={LIMITS.subject}
-                          onChange={(event) => updateDraft(index, 'subject', event.target.value)}
-                        />
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <div className="flex-1">
+                          <label className="label text-[10px]" htmlFor={`ai-subject-${index}`}>
+                            Subject
+                          </label>
+                          <select
+                            id={`ai-subject-${index}`}
+                            className="field py-1.5 text-xs"
+                            value={SUBJECT_OPTIONS.includes(draft.subject) ? draft.subject : CUSTOM_SUBJECT}
+                            onChange={(event) =>
+                              updateDraft(
+                                index,
+                                'subject',
+                                event.target.value === CUSTOM_SUBJECT ? '' : event.target.value,
+                              )
+                            }
+                          >
+                            {SUBJECT_OPTIONS.map((subject) => (
+                              <option key={subject} value={subject}>
+                                {subject}
+                              </option>
+                            ))}
+                            <option value={CUSTOM_SUBJECT}>Custom subject…</option>
+                          </select>
+                        </div>
+                        {SUBJECT_OPTIONS.includes(draft.subject) ? null : (
+                          <div className="flex-1">
+                            <label className="label text-[10px]" htmlFor={`ai-subject-custom-${index}`}>
+                              Custom subject
+                            </label>
+                            <input
+                              id={`ai-subject-custom-${index}`}
+                              type="text"
+                              className="field py-1.5 text-xs"
+                              value={draft.subject}
+                              maxLength={LIMITS.subject}
+                              placeholder="e.g. MCSP-232"
+                              autoComplete="off"
+                              onChange={(event) => updateDraft(index, 'subject', event.target.value)}
+                            />
+                          </div>
+                        )}
                       </div>
+
+                      <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className="sr-only" htmlFor={`ai-due-${index}`}>
-                          Mission {index + 1} due date
+                        <label className="label text-[10px]" htmlFor={`ai-due-${index}`}>
+                          Due date
                         </label>
                         <input
                           id={`ai-due-${index}`}
@@ -227,6 +281,18 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
                           className="field py-1.5 text-xs"
                           value={draft.dueDate}
                           onChange={(event) => updateDraft(index, 'dueDate', event.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className="label text-[10px]" htmlFor={`ai-time-${index}`}>
+                          Time (optional)
+                        </label>
+                        <input
+                          id={`ai-time-${index}`}
+                          type="time"
+                          className="field py-1.5 text-xs"
+                          value={draft.dueTime ?? ''}
+                          onChange={(event) => updateDraft(index, 'dueTime', event.target.value || null)}
                         />
                       </div>
                       <div>
@@ -263,10 +329,11 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
                           ))}
                         </select>
                       </div>
+                      </div>
                     </div>
 
                     <p className="flex items-center gap-1.5 text-[10px] text-muted">
-                      <Icon name="sparkles" className="h-3 w-3 text-gold" />3-step tactical plan attaches on deploy
+                      <Icon name="sparkles" className="h-3 w-3 text-gold" />3-step tactical plan attaches when added
                     </p>
                   </div>
                 </div>
@@ -280,7 +347,7 @@ export default function MagicPaste({ compact = false, onDeployed = null }) {
             </p>
             <button type="button" className="btn btn-primary btn-sm" onClick={handleDeploy} disabled={chosenCount === 0}>
               <Icon name="plus" className="h-3.5 w-3.5" strokeWidth={2.2} />
-              Deploy All Missions
+              Add All Missions
             </button>
           </div>
         </div>
