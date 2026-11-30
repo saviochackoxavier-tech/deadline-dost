@@ -1,4 +1,4 @@
-import { formatDateKey, relativeDueLabel, todayKey } from '../lib/date.js';
+import { formatDateKey, formatTimeKey, relativeDueLabel, todayKey } from '../lib/date.js';
 import { getStatus, priorityLabel, STATUS_META, typeLabel } from '../lib/missions.js';
 import { Icon } from './Icons.jsx';
 import { PriorityBadge, StatusBadge } from './ui.jsx';
@@ -14,6 +14,7 @@ export default function MissionCard({
 }) {
   const status = getStatus(mission, baseKey);
   const meta = STATUS_META[status];
+  const dueTime = formatTimeKey(mission.dueTime);
 
   return (
     <article className={`card-surface border-l-2 ${meta.accent} p-4 transition hover:border-line/80 sm:p-5`}>
@@ -42,12 +43,21 @@ export default function MissionCard({
             </p>
           ) : null}
 
+          {mission.notes ? (
+            <p className="mt-1.5 whitespace-pre-line text-[11px] leading-relaxed text-gold/90">
+              Note: {mission.notes}
+            </p>
+          ) : null}
+
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
             <span className={`inline-flex items-center gap-1.5 ${meta.text}`}>
               <Icon name="calendar" className="h-3.5 w-3.5" />
               {formatDateKey(mission.dueDate)}
             </span>
-            <span className="text-muted">{relativeDueLabel(mission.dueDate, baseKey)}</span>
+            <span className="text-muted">
+              {relativeDueLabel(mission.dueDate, baseKey)}
+              {dueTime ? `, ${dueTime}` : ''}
+            </span>
             <span className="text-muted/70">·</span>
             <span className="text-muted">{priorityLabel(mission.priority)} priority</span>
           </div>

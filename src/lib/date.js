@@ -67,6 +67,19 @@ export function formatDateKey(key, options = { weekday: 'short', day: 'numeric',
   return new Intl.DateTimeFormat('en-IN', options).format(date);
 }
 
+/** Optional clock time on a due date, stored as 24-hour "HH:MM". */
+export function isValidTimeKey(value) {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
+}
+
+/** "09:00" → "9:00 AM"; returns "" for missing or invalid times. */
+export function formatTimeKey(value) {
+  if (!isValidTimeKey(value)) return '';
+  const [hour, minute] = value.split(':').map(Number);
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  return `${hour % 12 || 12}:${pad2(minute)} ${suffix}`;
+}
+
 export function formatMonthYear(year, month) {
   return new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' }).format(
     new Date(year, month, 1),
