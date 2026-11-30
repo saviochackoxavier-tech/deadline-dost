@@ -161,7 +161,7 @@ export function AppProvider({ children }) {
     [commitMissions, notify],
   );
 
-  /** Deploy several parsed missions in a single write-through commit. */
+  /** Add several parsed missions in a single write-through commit. */
   const addMissions = useCallback(
     (inputs) => {
       const list = Array.isArray(inputs) ? inputs : [];
@@ -187,8 +187,8 @@ export function AppProvider({ children }) {
         commitMissions(working);
         notify(
           created.length === 1
-            ? '1 mission deployed to your command centre.'
-            : `${created.length} missions deployed to your command centre.`,
+            ? '1 mission added to your command centre.'
+            : `${created.length} missions added to your command centre.`,
           'success',
         );
       }
