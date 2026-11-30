@@ -10,9 +10,11 @@ const EMPTY_FORM = {
   title: '',
   subject: '',
   dueDate: '',
+  dueTime: '',
   priority: 'medium',
   type: 'assignment',
   description: '',
+  notes: '',
 };
 
 function Field({ id, label, error, hint, children, className = '' }) {
@@ -50,9 +52,11 @@ export default function MissionEditor({ open, mission = null, prefill = null, on
         title: mission.title,
         subject: mission.subject,
         dueDate: mission.dueDate,
+        dueTime: mission.dueTime ?? '',
         priority: mission.priority,
         type: mission.type,
         description: mission.description ?? '',
+        notes: mission.notes ?? '',
       });
     } else {
       setForm({ ...EMPTY_FORM, dueDate: prefill?.dueDate ?? todayKey() });
@@ -144,7 +148,7 @@ export default function MissionEditor({ open, mission = null, prefill = null, on
               {isEditing ? 'Edit mission' : 'New mission'}
             </p>
             <h2 id="mission-editor-title" className="mt-1 font-display text-lg font-semibold text-ink">
-              {isEditing ? 'Refine this deadline' : 'Deploy a deadline'}
+              {isEditing ? 'Refine this deadline' : 'Add a deadline'}
             </h2>
           </div>
           <button type="button" onClick={onClose} aria-label="Close mission form" className="icon-btn">
@@ -226,6 +230,19 @@ export default function MissionEditor({ open, mission = null, prefill = null, on
               />
             </Field>
 
+            <Field id="mission-time" label="Time of day (optional)" error={errors.dueTime}>
+              <input
+                id="mission-time"
+                name="dueTime"
+                type="time"
+                className={`field ${errors.dueTime ? 'field-error' : ''}`}
+                value={form.dueTime}
+                onChange={updateField('dueTime')}
+                aria-invalid={Boolean(errors.dueTime)}
+                aria-describedby={errors.dueTime ? 'mission-time-error' : undefined}
+              />
+            </Field>
+
             <Field id="mission-priority" label="Priority" error={errors.priority}>
               <select
                 id="mission-priority"
@@ -262,6 +279,26 @@ export default function MissionEditor({ open, mission = null, prefill = null, on
               maxLength={LIMITS.description}
               aria-invalid={Boolean(errors.description)}
               aria-describedby={errors.description ? 'mission-description-error' : undefined}
+            />
+          </Field>
+
+          <Field
+            id="mission-notes"
+            label="Notes (optional)"
+            error={errors.notes}
+            hint="Supplementary lines from a pasted notice that had no deadline of their own."
+          >
+            <textarea
+              id="mission-notes"
+              name="notes"
+              rows={2}
+              className={`field resize-y ${errors.notes ? 'field-error' : ''}`}
+              value={form.notes}
+              onChange={updateField('notes')}
+              placeholder="e.g. Also check seminar slides"
+              maxLength={LIMITS.description}
+              aria-invalid={Boolean(errors.notes)}
+              aria-describedby={errors.notes ? 'mission-notes-error' : undefined}
             />
           </Field>
 

@@ -171,7 +171,7 @@ export default function Missions({ onNewMission, onEditMission }) {
         <Panel className="p-5">
           <EmptyState
             icon="layers"
-            title="No missions yet. Deploy your first mission."
+            title="No missions yet. Add your first mission."
             description="Your dashboard, calendar, XP and streak all build from the missions you add here."
             action={
               <button type="button" className="btn btn-primary btn-sm" onClick={() => onNewMission()}>
