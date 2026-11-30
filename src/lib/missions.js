@@ -1,5 +1,5 @@
 import { cleanMultiline, cleanText, LIMITS } from './text.js';
-import { diffDays, isValidDateKey, todayKey } from './date.js';
+import { diffDays, isValidDateKey, isValidTimeKey, todayKey } from './date.js';
 import { uniqueId } from './id.js';
 
 export const MISSION_TYPES = [
@@ -124,8 +124,24 @@ export function validateMissionInput(input = {}) {
     errors.description = `Keep the description within ${LIMITS.description} characters.`;
   }
 
+  // Optional clock time. Invalid or missing values simply mean "all day".
+  const dueTime = isValidTimeKey(input.dueTime) ? input.dueTime : null;
+  const notes = cleanMultiline(input.notes, LIMITS.description + 1);
+  if (notes.length > LIMITS.description) {
+    errors.notes = `Keep the notes within ${LIMITS.description} characters.`;
+  }
+
   return {
-    values: { title, subject, dueDate, priority: priority || 'medium', type: type || 'other', description },
+    values: {
+      title,
+      subject,
+      dueDate,
+      priority: priority || 'medium',
+      type: type || 'other',
+      description,
+      dueTime,
+      notes,
+    },
     errors,
   };
 }
@@ -158,6 +174,8 @@ export function buildMission(values, existingIds = [], now = new Date()) {
     priority: values.priority,
     type: values.type,
     description: values.description ?? '',
+    dueTime: isValidTimeKey(values.dueTime) ? values.dueTime : null,
+    notes: values.notes ?? '',
     subtasks: normalizeSubtasks(values.subtasks),
     completed: false,
     completedAt: null,
@@ -225,6 +243,9 @@ export function normalizeMission(raw) {
     priority,
     type,
     description: cleanMultiline(raw.description, LIMITS.description),
+    // Optional time of day and supplementary notes; absent on older missions.
+    dueTime: isValidTimeKey(raw.dueTime) ? raw.dueTime : null,
+    notes: cleanMultiline(raw.notes, LIMITS.description),
     // Optional AI checklist. Missing on older missions, so it always defaults
     // to an empty list instead of failing validation.
     subtasks: normalizeSubtasks(raw.subtasks),
