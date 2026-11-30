@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, diffDays, isValidDateKey, monthMatrix, relativeDueLabel, toDateKey } from './date.js';
+import {
+  addDays,
+  diffDays,
+  formatTimeKey,
+  isValidDateKey,
+  monthMatrix,
+  relativeDueLabel,
+  toDateKey,
+} from './date.js';
 import {
   buildMission,
   getStatus,
@@ -73,11 +81,16 @@ describe('calendar date helpers', () => {
     expect(cells.filter((cell) => cell.inMonth)).toHaveLength(30);
   });
 
-  it('formats relative due labels', () => {
+  it('formats relative due labels and optional times', () => {
     expect(relativeDueLabel('2026-11-18', '2026-11-18')).toBe('Due today');
     expect(relativeDueLabel('2026-11-19', '2026-11-18')).toBe('Due tomorrow');
     expect(relativeDueLabel('2026-11-15', '2026-11-18')).toBe('3 days overdue');
     expect(relativeDueLabel('2026-11-25', '2026-11-18')).toBe('In 7 days');
+    expect(formatTimeKey('09:00')).toBe('9:00 AM');
+    expect(formatTimeKey('17:30')).toBe('5:30 PM');
+    expect(formatTimeKey('12:00')).toBe('12:00 PM');
+    expect(formatTimeKey('')).toBe('');
+    expect(formatTimeKey(null)).toBe('');
   });
 });
 
@@ -290,7 +303,7 @@ describe('AI mission parser', () => {
     '* Mini project review tomorrow',
   ].join('\n');
 
-  it('splits a messy WhatsApp dump into separate missions', () => {
+  it('extracts one mission per deadline with sensible defaults', () => {
     const drafts = parseMessyTextToMissions(notice, base);
     expect(drafts).toHaveLength(4);
     expect(drafts.map((draft) => draft.dueDate)).toEqual([
@@ -356,7 +369,7 @@ describe('AI mission parser', () => {
 
     expect(drafts).toHaveLength(5);
     expect(drafts.map((draft) => draft.title)).toEqual([
-      'DBMS lab record submission 10am',
+      'DBMS lab record submission',
       'OS unit test',
       'Aptitude mock test',
       'Accounting Standards mock paper',
@@ -370,6 +383,62 @@ describe('AI mission parser', () => {
       'Machine Learning',
     ]);
     expect(drafts.map((draft) => draft.type)).toEqual(['lab', 'exam', 'exam', 'exam', 'assignment']);
+    expect(drafts[0].dueTime).toBe('10:00');
+    expect(drafts.slice(1).every((draft) => draft.dueTime === null)).toBe(true);
+  });
+
+  it('keeps an explicit time of day instead of leaving it in the title', () => {
+    const [beforeNine] = parseMessyTextToMissions(
+      'DBMS lab record submission tomorrow before 9am',
+      '2026-11-30',
+    );
+    expect(beforeNine.dueDate).toBe('2026-12-01');
+    expect(beforeNine.dueTime).toBe('09:00');
+    expect(beforeNine.title).not.toMatch(/9\s*am/i);
+
+    const [evening] = parseMessyTextToMissions('OS assignment submit by 5:30 pm on 03/12', '2026-11-30');
+    expect(evening.dueDate).toBe('2026-12-03');
+    expect(evening.dueTime).toBe('17:30');
+    expect(evening.title).not.toMatch(/5:30/i);
+    expect(formatTimeKey(evening.dueTime)).toBe('5:30 PM');
+  });
+
+  it('never treats a message timestamp or a bare number as a due time', () => {
+    const [header] = parseMessyTextToMissions('Class group 9:41 pm — DBMS assignment due 27/11', '2026-11-30');
+    expect(header.dueTime).toBeNull();
+
+    const [bare] = parseMessyTextToMissions('submit the physics record in 5 days', '2026-11-30');
+    expect(bare.dueTime).toBeNull();
+  });
+
+  it('keeps a date-less trailing line as a note, not part of the mission', () => {
+    const drafts = parseMessyTextToMissions(
+      ['ML assignment due tomorrow', 'also check seminar slides (no date yet)'].join('\n'),
+      '2026-11-30',
+    );
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].type).toBe('assignment');
+    expect(drafts[0].title).not.toMatch(/seminar/i);
+    expect(drafts[0].notes).toContain('check seminar slides');
+  });
+
+  it('stores due times and notes on the mission record', () => {
+    const mission = buildMission({
+      title: 'Lab record',
+      subject: 'Physics',
+      dueDate: '2026-12-01',
+      priority: 'medium',
+      type: 'lab',
+      dueTime: '09:00',
+      notes: 'Bring the calculator',
+    });
+    expect(mission.dueTime).toBe('09:00');
+    expect(mission.notes).toBe('Bring the calculator');
+
+    const stored = normalizeMission({ ...mission });
+    expect(stored.dueTime).toBe('09:00');
+    expect(stored.notes).toBe('Bring the calculator');
+    expect(normalizeMission({ ...mission, dueTime: '25:99' }).dueTime).toBeNull();
   });
 
   it('returns nothing when the text holds no deadline', () => {
