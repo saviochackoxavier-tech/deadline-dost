@@ -83,7 +83,7 @@ const SUBJECT_HINTS = [
   { re: /\b(?:computer\s*networks?|cn)\b|\bnetworking\b|\btcp\/?ip\b/i, label: 'Computer Networks' },
   { re: /\bsoftware\s*engineering\b|\bsdlc\b|\buml\b/i, label: 'Software Engineering' },
   { re: /\bsoftware\s*testing\b|\bunit\s*testing\b|\bqa\b/i, label: 'Software Testing' },
-  { re: /\bmachine\s*learning\b|\bdeep\s*learning\b|\bneural\b/i, label: 'Machine Learning' },
+  { re: /\bmachine\s*learning\b|\bml\b|\bdeep\s*learning\b|\bneural\b/i, label: 'Machine Learning' },
   { re: /\bartificial\s*intelligence\b|\bai\b/i, label: 'Artificial Intelligence' },
   { re: /\bdata\s*science\b|\bdata\s*analytics\b/i, label: 'Data Science' },
   { re: /\bbig\s*data\b|\bhadoop\b|\bspark\b/i, label: 'Big Data' },
@@ -93,6 +93,7 @@ const SUBJECT_HINTS = [
   { re: /\btheory\s*of\s*computation\b|\bautomata\b|\bformal\s*languages?\b/i, label: 'Theory of Computation' },
   { re: /\bdigital\s*electronics\b|\belectronics\b|\bcircuits?\b/i, label: 'Digital Electronics' },
   { re: /\bcomputer\s*science\b|\bprogramming\b|\bc\+\+\b|\bpython\b|\bjava\b/i, label: 'Computer Science' },
+  { re: /\b(?:quantitative\s+)?aptitude\b/i, label: 'Quantitative Aptitude' },
   { re: /\bstatistics?\b|\bstats\b|\bprobability\b/i, label: 'Statistics' },
   { re: /\bmathematics?\b|\bmaths?\b|\bcalculus\b|\balgebra\b|\bdiscrete\s*math/i, label: 'Mathematics' },
   { re: /\bphysics\b|\bmechanics\b|\boptics\b/i, label: 'Physics' },
@@ -112,7 +113,7 @@ const TYPE_RULES = [
   },
   {
     type: 'exam',
-    re: /\b(?:unit\s*test|mid\s*-?\s*sem(?:ester)?|end\s*-?\s*sem(?:ester)?|exam(?:ination)?s?|test|tests|quiz|viva(?:\s*voce)?|assessment|mcq)\b/i,
+    re: /\b(?:unit\s*test|mid\s*-?\s*sem(?:ester)?|end\s*-?\s*sem(?:ester)?|exam(?:ination)?s?|test|tests|quiz|viva(?:\s*voce)?|assessment|mcq|mock\s*paper)\b/i,
   },
   { type: 'presentation', re: /\b(?:presentation|ppt|slides?|seminar|webinar|demo)\b/i },
   { type: 'project', re: /\b(?:project|capstone|thesis|dissertation|prototype)\b/i },
@@ -126,6 +127,9 @@ const ACRONYM_STOPWORDS = new Set([
   'PDF', 'DOC', 'DOCX', 'PPT', 'AM', 'PM', 'OK', 'NOTE', 'ALL', 'EOD', 'ID', 'URL',
   'WWW', 'GMT', 'IST', 'LMS', 'SMS', 'NO', 'AND', 'THE', 'FOR', 'WITH',
 ]);
+
+/** Calendar words must never become a subject, e.g. "aptitude test next Monday". */
+const CALENDAR_WORDS = new Set([...Object.keys(WEEKDAYS), ...Object.keys(MONTHS), 'week', 'month', 'year']);
 
 const TITLE_STOPWORDS = new Set([
   'submit', 'please', 'kindly', 'dear', 'class', 'group', 'note', 'notes', 'important',
@@ -373,7 +377,8 @@ function detectSubject(clause) {
   const proper = clause.match(/\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){0,2})\b/);
   if (proper) {
     const candidate = cleanText(proper[1], LIMITS.subject);
-    if (!TITLE_STOPWORDS.has(candidate.split(/\s+/)[0].toLowerCase())) return candidate;
+    const firstWord = candidate.split(/\s+/)[0].toLowerCase();
+    if (!TITLE_STOPWORDS.has(firstWord) && !CALENDAR_WORDS.has(firstWord)) return candidate;
   }
 
   return 'General Studies';
@@ -414,7 +419,12 @@ function buildTitle(clause, mention, type, subject) {
   work = work.replace(/\(\s*[,;:\-–—]?\s*\)/g, ' ');
 
   for (let pass = 0; pass < 2; pass += 1) {
-    work = work.replace(/^[\s,;:\-–—•*]+/, '');
+    work = work.replace(/^[\s,;:\-–—•*!]+/, '');
+    // Group-chat noise: "Guys reminder:", "Also ...", "urgent!! ..."
+    work = work.replace(
+      /^(?:(?:hey|hi|hello|guys|everyone|folks|team|class|batch|friends|students|reminder|note|urgent|important|asap|also|and|plus|so|then|okay|ok|btw|fyi)\b[\s,:;!.\-–—]*)+/i,
+      '',
+    );
     work = work.replace(
       /^(?:please\s+|kindly\s+|also\s+|and\s+|so\s+)?(?:do\s+not\s+forget(?:\s+to)?|don'?t\s+forget(?:\s+to)?|remember\s+to|reminder\s*[:\-]?|note\s*[:\-]?|submit|upload|complete|finish|prepare|attend|write|bring|pay|register\s+for|book|schedule)\s+/i,
       '',
@@ -427,6 +437,7 @@ function buildTitle(clause, mention, type, subject) {
 
   title = title.replace(/[\s\-–—:.]+$/, '');
   title = title.replace(/\b(?:on|at|by|for|in|from|of|the)\s*$/i, '');
+  title = title.replace(/[\s,;:\-–—]+\b(?:morning|afternoon|evening|night|sharp)\b[.!]*$/i, '');
   title = title.split(/\s+/).slice(0, 14).join(' ');
   title = truncateWords(title, LIMITS.title);
 
@@ -434,6 +445,7 @@ function buildTitle(clause, mention, type, subject) {
     title = truncateWords(`${typeLabel(type)} — ${subject}`, LIMITS.title);
   }
 
+  title = title.replace(/\bml\b/gi, 'ML');
   return title.charAt(0).toUpperCase() + title.slice(1);
 }
 
