@@ -315,7 +315,7 @@ export default function Calendar({ onNewMission, onEditMission }) {
         <Panel className="p-5">
           <EmptyState
             icon="layers"
-            title="No missions yet. Deploy your first mission."
+            title="No missions yet. Add your first mission."
             description="The calendar fills itself from your saved missions — add one to see it here."
             action={
               <button type="button" className="btn btn-primary btn-sm" onClick={() => onNewMission()}>
