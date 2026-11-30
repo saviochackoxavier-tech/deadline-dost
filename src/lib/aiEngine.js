@@ -13,7 +13,9 @@ import {
   diffDays,
   fromDateKey,
   isValidDateKey,
+  isValidTimeKey,
   keyFromParts,
+  pad2,
   toDateKey,
   todayKey,
 } from './date.js';
@@ -311,6 +313,58 @@ function countDateMentions(text, baseKey) {
   return collectDateMentions(text, baseKey).length;
 }
 
+/** "Class group 9:41 pm — …" is the message clock, never a deadline time. */
+const MESSAGE_TIMESTAMP = /^\s*(?:class|batch|group|whatsapp|ws)\b[^0-9\n]{0,30}\d{1,2}:\d{2}\s*(?:am|pm)\b[\s—–-]*/i;
+
+/**
+ * Clock-time patterns. A bare number is never a time: the match needs am/pm,
+ * a preposition plus HH:MM, or "o'clock", so dates such as 27/11 stay intact.
+ */
+const TIME_PATTERNS = [
+  /\b(?:(?:at|by|before|till|until|upto)\s+)?(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b/i,
+  /\b(?:at|by|before|till|until)\s+(\d{1,2}):(\d{2})\b/i,
+  /\b(?:at|by|before)\s+(\d{1,2})\s*o'?clock\b/i,
+];
+
+/**
+ * The first real time of day in `text`, as a 24-hour "HH:MM" string.
+ * Returns `{ index, length, time, matched }` or null when the notice is all-day.
+ */
+function findTimeMention(text) {
+  const source = cleanText(text, 400);
+  if (!source.trim()) return null;
+
+  const header = MESSAGE_TIMESTAMP.exec(source);
+  const offset = header ? header[0].length : 0;
+  const body = source.slice(offset);
+
+  for (const re of TIME_PATTERNS) {
+    const match = re.exec(body);
+    if (!match) continue;
+
+    let hour = Number(match[1]);
+    const minutes = match[2] ? Number(match[2]) : 0;
+    const marker = typeof match[3] === 'string' ? match[3].toLowerCase().replace(/\./g, '') : '';
+    if (!Number.isInteger(hour) || !Number.isInteger(minutes) || hour > 23 || minutes > 59) continue;
+
+    if (marker) {
+      if (hour < 1 || hour > 12) continue;
+      hour = (hour % 12) + (marker === 'pm' ? 12 : 0);
+    } else if (!/o'?clock/i.test(match[0]) && !match[2]) {
+      // "by 5" could be days, marks or hours — not precise enough to store.
+      continue;
+    }
+
+    return {
+      index: match.index + offset,
+      length: match[0].length,
+      time: `${pad2(hour)}:${pad2(minutes)}`,
+      matched: match[0],
+    };
+  }
+  return null;
+}
+
 /**
  * Split a wall of text into one clause per deadline. Bullets and sentences come
  * first, then comma/conjunction splits only when a chunk mentions more than one
@@ -409,11 +463,20 @@ function truncateWords(value, max) {
   return trimmed.replace(/[\s,;:\-–—]+$/, '');
 }
 
-function buildTitle(clause, mention, type, subject) {
+/** Remove the date and time phrases, back to front so indexes stay valid. */
+function stripMentions(clause, mentions) {
+  const ranges = mentions
+    .filter((item) => item && item.index >= 0)
+    .sort((a, b) => b.index - a.index);
   let work = clause;
-  if (mention && mention.index >= 0) {
-    work = `${work.slice(0, mention.index)} ${work.slice(mention.index + mention.length)}`;
+  for (const range of ranges) {
+    work = `${work.slice(0, range.index)} ${work.slice(range.index + range.length)}`;
   }
+  return work;
+}
+
+function buildTitle(clause, mention, timeMention, type, subject) {
+  let work = stripMentions(clause, [mention, timeMention]);
 
   work = cleanText(work, 400);
   work = work.replace(/\(\s*[,;:\-–—]?\s*\)/g, ' ');
@@ -460,6 +523,27 @@ function confidenceFor({ mention, subject, type, title }) {
   return { confidence, confidenceLabel: label };
 }
 
+const NOTE_PREFIX = /^(?:also|and|plus|ps|p\.s\.|fyi|btw|note|reminder|remember)\b[\s,:;.!\-–—]*/i;
+const NOTE_CHATTER = /^(?:class|batch|group|notice|dear|hi|hey|hello|all|guys|team|friends|students)\b/i;
+
+/** Clean a date-less line into a note, or return '' when it is only chatter. */
+function normalizeNote(clause) {
+  const note = cleanText(clause, LIMITS.description)
+    .replace(NOTE_PREFIX, '')
+    .replace(/[\s.!]+$/, '');
+  if (note.length < 4) return '';
+  if (NOTE_CHATTER.test(note)) return '';
+  if (/^\d{1,2}(?::\d{2})?\s*(?:am|pm)?$/i.test(note)) return '';
+  return note;
+}
+
+/** Attach a supplementary line to a mission without touching its title or type. */
+function appendNote(draft, note) {
+  const existing = typeof draft.notes === 'string' && draft.notes.trim() ? draft.notes.split('\n') : [];
+  if (existing.some((line) => line.toLowerCase() === note.toLowerCase())) return;
+  draft.notes = cleanMultiline([...existing, note].join('\n'), LIMITS.description);
+}
+
 /**
  * Turn a messy notice, WhatsApp dump or bulleted list into validated mission
  * drafts. Each draft is already sanitised and checked by `validateMissionInput`,
@@ -473,15 +557,25 @@ export function parseMessyTextToMissions(rawText, referenceDate = new Date()) {
   const clauses = extractClauses(text, base);
   const seen = new Set();
   const drafts = [];
+  const leadingNotes = [];
 
   for (const clause of clauses) {
     const mention = findDateMention(clause, base);
-    if (!mention) continue;
+    if (!mention) {
+      // A line with no deadline is a supplementary note, never a title suffix.
+      const note = normalizeNote(clause);
+      if (note) {
+        if (drafts.length > 0) appendNote(drafts[drafts.length - 1], note);
+        else leadingNotes.push(note);
+      }
+      continue;
+    }
 
+    const timeMention = findTimeMention(clause);
     const subject = detectSubject(clause);
     const type = detectType(clause);
     const priority = detectPriority(clause, mention.key, base, type);
-    const title = buildTitle(clause, mention, type, subject);
+    const title = buildTitle(clause, mention, timeMention, type, subject);
     if (!title) continue;
 
     const candidate = {
@@ -491,6 +585,8 @@ export function parseMessyTextToMissions(rawText, referenceDate = new Date()) {
       priority,
       type,
       description: cleanMultiline(clause, LIMITS.description),
+      dueTime: timeMention ? timeMention.time : null,
+      notes: cleanMultiline(leadingNotes.join('\n'), LIMITS.description),
       ...confidenceFor({ mention, subject, type, title }),
     };
 
@@ -501,6 +597,7 @@ export function parseMessyTextToMissions(rawText, referenceDate = new Date()) {
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
 
+    leadingNotes.length = 0;
     drafts.push({ ...candidate, ...values });
     if (drafts.length >= MAX_PARSED_MISSIONS) break;
   }
@@ -604,6 +701,8 @@ function sanitizeCloudDrafts(list, baseKey) {
       priority: resolveCloudPriority(entry.priority),
       type: resolveCloudType(entry.type),
       description: cleanMultiline(entry.description, LIMITS.description),
+      dueTime: isValidTimeKey(entry.dueTime) ? entry.dueTime : null,
+      notes: cleanMultiline(entry.notes, LIMITS.description),
     };
     const { values, errors } = validateMissionInput(candidate);
     if (Object.keys(errors).length > 0) continue;
@@ -651,8 +750,10 @@ export async function cloudEnhanceMissions(rawText, apiKey, referenceDate = new 
       `Today is ${base}. Resolve every relative date against this day.`,
       'Return ONLY a JSON array. Each item:',
       '{"title": string (max 80 chars), "subject": string (max 40 chars),',
-      '"dueDate": "YYYY-MM-DD", "type": "assignment|exam|project|lab|presentation|other",',
-      '"priority": "low|medium|high", "description": string (max 400 chars)}',
+      '"dueDate": "YYYY-MM-DD", "dueTime": "HH:MM or null" (only when the notice gives a clock time),',
+      '"type": "assignment|exam|project|lab|presentation|other",',
+      '"priority": "low|medium|high", "description": string (max 400 chars),',
+      '"notes": string (max 400 chars, supplementary lines without their own deadline)}',
       'One object per distinct deadline. Do not invent deadlines that are not in the text.',
       '',
       'NOTICE:',
