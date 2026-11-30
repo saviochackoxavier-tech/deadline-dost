@@ -342,6 +342,36 @@ describe('AI mission parser', () => {
     expect(draft.dueDate).toBe('2026-11-27');
   });
 
+  it('strips group-chat chatter and calendar words from titles and subjects', () => {
+    const drafts = parseMessyTextToMissions(
+      [
+        'Guys reminder: DBMS lab record submission tomorrow 10am sharp!',
+        'Also OS unit test this Friday',
+        'And aptitude mock test next Monday',
+        'Accounting Standards mock paper tomorrow',
+        'urgent!! ml assignment submit by fri plz',
+      ].join('\n'),
+      '2026-11-30',
+    );
+
+    expect(drafts).toHaveLength(5);
+    expect(drafts.map((draft) => draft.title)).toEqual([
+      'DBMS lab record submission 10am',
+      'OS unit test',
+      'Aptitude mock test',
+      'Accounting Standards mock paper',
+      'ML assignment submit plz',
+    ]);
+    expect(drafts.map((draft) => draft.subject)).toEqual([
+      'Database Management',
+      'Operating Systems',
+      'Quantitative Aptitude',
+      'Accounting',
+      'Machine Learning',
+    ]);
+    expect(drafts.map((draft) => draft.type)).toEqual(['lab', 'exam', 'exam', 'exam', 'assignment']);
+  });
+
   it('returns nothing when the text holds no deadline', () => {
     expect(parseMessyTextToMissions('good luck for the semester everyone', base)).toEqual([]);
     expect(parseMessyTextToMissions('   ', base)).toEqual([]);
