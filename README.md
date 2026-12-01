@@ -1,6 +1,6 @@
 # Deadline Dost
 
-### Your student deadline command centre — private, offline-first, and now AI-assisted.
+### Your student deadline command centre — private, offline-first, cross-device, and now AI-assisted.
 
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-Vercel-FFD700?style=for-the-badge&logo=vercel&logoColor=0B1120)](https://deadline-dost-e23izcuvs-savio-chacko-xavier.vercel.app)
 [![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=0B1120)](https://react.dev)
@@ -8,6 +8,7 @@
 [![Tailwind CSS v4](https://img.shields.io/badge/Tailwind-CSS%20v4-06B6D4?logo=tailwindcss&logoColor=white)](https://tailwindcss.com)
 [![Vitest](https://img.shields.io/badge/Tests-Vitest-6E9F18?logo=vitest&logoColor=white)](https://vitest.dev)
 [![LocalStorage](https://img.shields.io/badge/Storage-Local--first-3DDC97)]()
+[![Auth](https://img.shields.io/badge/Auth-Google%20%2B%20Firestore-4285F4?logo=firebase&logoColor=white)](https://firebase.google.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-FACC15)](./LICENSE)
 
 **[Open the live app →](https://deadline-dost-e23izcuvs-savio-chacko-xavier.vercel.app)**
@@ -21,13 +22,18 @@ students. You add assignments, exams, lab records, projects and presentations
 once; the app turns them into a live command centre with a deadline-pressure
 meter, a calendar, XP, levels and streaks.
 
-Everything is stored in your browser's LocalStorage. No sign-up, no cloud
-account, no server, no telemetry. Open the tab and it works — even offline.
+Guest mode stores everything in your browser's LocalStorage — no sign-up, no
+server, no telemetry. Open the tab and it works, even offline. Sign in with
+Google when you want the same missions on your phone and your laptop.
 
 **Level 3 adds an AI Mission Parser & Tactical Micro-Planner:** paste the chaotic
 9:41 pm class-group message, and Deadline Dost splits it into structured,
 prioritised missions with a three-step execution plan — running entirely in
 JavaScript on your device.
+
+**Level 4 adds cross-device cloud sync:** press **Continue with Google** once and
+the same missions open on your phone, your laptop and the family desktop, updated
+live. Guest Mode is untouched — no account, no login wall, no server.
 
 ### Core purpose
 
@@ -40,12 +46,13 @@ visible until it is done.
 
 | | |
 | --- | --- |
-| **Private by default** | Zero accounts, zero network calls, zero telemetry |
+| **Private by default** | Guest mode never leaves your device; cloud sync is opt-in, per account |
 | **Student-native** | Lab records, unit tests, vivas, submissions — not generic "tasks" |
 | **Honest pressure** | Urgency meter weighted by overdue / 0–2 days / 3–7 days |
 | **Motivation without farming** | 100 XP per mission, awarded once, sticky through reopen |
 | **Fast capture** | Quick add, full editor, and AI Magic Paste from a messy notice |
 | **Actually actionable** | 3-step tactical micro-plans with time boxes per mission |
+| **Same list on every device** | Optional Google sign-in syncs missions through Firestore in real time |
 
 ---
 
@@ -153,6 +160,119 @@ local parser. Clear the key at any time; Reset app data removes it too.
 
 ---
 
+## Level 4 — Cross-Device Cloud Sync & Google Authentication
+
+Guest mode is still the default and still local-only. Signing in with Google puts
+the profile and missions in **Cloud Firestore** so the same list opens on every
+device — the fix for the loudest piece of beta feedback (see
+[real-user validation](#real-user-validation--level-4)).
+
+### The “Continue with Google” flow
+
+```mermaid
+flowchart TD
+  G["Guest Mode<br/>deadlineDost_missions"] --> B{"Continue with Google?"}
+  B -- "not now" --> G
+  B -- "yes" --> P["signInWithPopup<br/>GoogleAuthProvider"]
+  P --> S["Firestore<br/>users/{uid} · profile + missions"]
+  G -. "first sign-in: merge by id" .-> S
+  S --> L["onSnapshot<br/>live list on every device"]
+  L --> C["LocalStorage kept<br/>as the offline copy"]
+```
+
+1. **One tap, no new password.** `signInWithPopup` opens Google's own account
+   chooser (`prompt: select_account`), so a student with several Google accounts
+   picks the right one instead of being silently signed into the wrong one.
+2. **The session survives reloads.** `setPersistence(auth, browserLocalPersistence)`
+   is set explicitly, so closing the tab does not sign you out.
+3. **Profile and missions arrive together.** The profile document at
+   `users/{uid}` is read first (prefilled from the Google name on first run),
+   then the mission subcollection.
+4. **Realtime on every device.** An `onSnapshot` listener on
+   `users/{uid}/missions` applies changes made on any other device within
+   seconds — one document per mission, so updates are small deltas rather than a
+   whole-list rewrite.
+5. **Guest data is migrated, never discarded.** On first sign-in the local list
+   is merged by mission id: cloud records win on shared ids, guest-only missions
+   are uploaded, and nothing local is deleted.
+
+| | |
+| --- | --- |
+| **Signed out (Guest Mode)** | `LocalStorage` only, plus a prompt to sign in |
+| **Signed in** | `LocalStorage` stays the offline copy, and each change is written to `users/{uid}/missions` |
+| **First sign-in** | Missions created in guest mode are migrated into the account — nothing is dropped |
+| **Second device** | A live `onSnapshot` listener shows changes made elsewhere within seconds |
+
+### Environment variables
+
+Copy [`.env.example`](./.env.example) to `.env`. Vite only exposes `VITE_*`
+variables to the browser, and these values are public by design — access is
+enforced by the Firestore rules, not by hiding the config.
+
+| Variable | Where to find it |
+| --- | --- |
+| `VITE_FIREBASE_API_KEY` | Firebase console → Project settings → General → Your apps → Web app → SDK setup |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Same SDK setup snippet (`<project>.firebaseapp.com`) |
+| `VITE_FIREBASE_PROJECT_ID` | Same SDK setup snippet (`<project-id>`) |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Same SDK setup snippet (`<project>.appspot.com`) |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Same SDK setup snippet |
+| `VITE_FIREBASE_APP_ID` | Same SDK setup snippet |
+
+On Vercel, add the same six names under **Project → Settings → Environment
+Variables** for Production, Preview and Development. The optional Gemini BYOK key
+is **not** an environment variable: it is pasted in **Profile → AI enhancement**
+and stored only in this browser (see [the BYOK section](#optional-byok-cloud-enhancement)).
+
+### Firebase setup
+
+1. Create a Firebase project, add a **Web app**, and enable
+   **Authentication → Sign-in method → Google**.
+2. Create a **Cloud Firestore** database and deploy the rules in
+   [`firestore.rules`](./firestore.rules) (`firebase deploy --only firestore:rules`).
+   They allow a student to read and write only their own `users/{uid}` subtree.
+3. Fill in the six `VITE_FIREBASE_*` values and rebuild (locally or on Vercel).
+4. Add every origin you deploy to under **Authentication → Settings → Authorized
+   domains** (for example `deadline-dost.vercel.app` and `localhost`).
+
+Without those variables the app builds and runs exactly as before: every
+Firebase export is `null`, the SDK is never downloaded, and the Google button
+explains that sync is not configured in this build.
+
+### Failure handling
+
+Cloud sync is designed to fail quietly and locally:
+
+| Situation | What the student sees |
+| --- | --- |
+| Popup blocked by the browser | “Allow popups for this site, then try again.” Guest data is untouched |
+| Sign-in cancelled | A short note; nothing changes |
+| Offline / network lost | “Missions are still saved on this device” — writes queue locally |
+| Origin not authorised in Firebase | A pointer to **Authentication → Authorized domains** |
+| Firestore not created, or rules deny access | A pointer to the database and the `users/{uid}/missions` rules |
+| Provider disabled | A pointer to **Authentication → Sign-in method** |
+
+A failed sign-in never blocks the app, never clears LocalStorage, and never
+leaves the UI in a state that claims data was saved when it was not.
+
+### Real-user validation — Level 4
+
+Level 4 came out of the beta loop rather than a roadmap:
+
+- **Abhinand, IGNOU Study Centre 1402** used Deadline Dost on his phone, then
+  opened the same link on a laptop and found an empty command centre. Nothing was
+  actually lost — the missions were in the phone's LocalStorage — but from a
+  student's point of view the app had forgotten weeks of deadlines. That session
+  moved cross-device persistence from “someday” to the next release.
+- **Family multi-device UAT** (phone, tablet and a shared desktop) showed the same
+  gap from the other direction: a mission added on the desktop was invisible on
+  the phone, and the shared desktop mixed two students' deadlines together.
+- Those sessions set the shape of what shipped: Google sign-in so there is no new
+  password to remember, automatic migration so the guest data already on the
+  phone is not thrown away, and an untouched Guest Mode so a first-time visitor is
+  never stopped by a login wall.
+
+---
+
 ## Architecture
 
 ### Local-first data & storage pipeline
@@ -173,6 +293,25 @@ Every write goes through `AppContext`, which validates first and then persists
 *before* updating the UI — the screen never shows state that was not saved. Every
 read is defensive: corrupt JSON, wrong shapes and blocked storage degrade to an
 explained empty state instead of a crash.
+
+### Cloud sync pipeline (signed in)
+
+```mermaid
+flowchart LR
+  U["Local change<br/>add · edit · complete · delete"] --> C["AppContext<br/>write-through commit"]
+  C --> L[("LocalStorage<br/>offline copy")]
+  C --> D["diff before/after<br/>syncMerge.diffMissions"]
+  D --> F[("Firestore<br/>users/{uid}/missions")]
+  F --> S["onSnapshot<br/>live feed"]
+  S --> C2["apply locally<br/>without echoing back"]
+  C2 --> UI["Every signed-in device"]
+  G["Guest missions<br/>first sign-in"] --> M["merge by id<br/>cloud wins on duplicates"]
+  M --> F
+```
+
+Only changed documents are written, the cloud snapshot is applied locally
+without being written back, and a build without Firebase credentials skips this
+entire path — the SDK is not even downloaded.
 
 ### AI Mission Parser & Tactical Micro-Planner flow
 
@@ -214,6 +353,7 @@ deadline-dost/
 │   │   ├── MagicPaste.jsx      # AI Magic Paste panel + preview + deploy
 │   │   ├── MissionCard.jsx     # Mission row with status, actions, AI plan
 │   │   ├── MissionEditor.jsx   # Create/edit modal (hosts Magic Paste)
+│   │   ├── GoogleAuth.jsx      # Google button, account summary, sync status
 │   │   ├── Shell.jsx           # Navigation frame
 │   │   ├── Icons.jsx           # Inline SVG icon set
 │   │   └── ui.jsx              # Panel, StatTile, badges, progress bars
@@ -224,10 +364,15 @@ deadline-dost/
 │   │   ├── missions.js         # Validation, records, status, sorting, subtasks
 │   │   ├── gamification.js     # XP, levels, streaks, urgency meter
 │   │   ├── storage.js          # The only module that touches LocalStorage
+│   │   ├── firebase.js         # Firebase config + lazy SDK entry point
+│   │   ├── firebaseServices.js # Auth/Firestore handles, loaded on demand
+│   │   ├── syncEngine.js       # Firestore reads, writes, live listener
+│   │   ├── syncMerge.js        # Guest↔cloud merge and diff rules
 │   │   ├── text.js             # Sanitisers and length limits
 │   │   ├── profile.js          # Student profile validation
 │   │   ├── demo.js             # Demo workspace seed
-│   │   └── logic.test.js       # 30 unit tests
+│   │   ├── syncMerge.test.js   # Cloud merge/diff tests
+│   │   └── logic.test.js       # Parser, calendar, XP, streak, validation tests
 │   ├── pages/                  # Dashboard, Missions, Calendar, Profile, Onboarding
 │   ├── App.jsx
 │   ├── main.jsx
@@ -235,6 +380,8 @@ deadline-dost/
 ├── index.html
 ├── package.json
 ├── vite.config.js
+├── firestore.rules             # uid-scoped Firestore security rules
+├── .env.example                # VITE_FIREBASE_* template (no secrets)
 ├── LICENSE
 ├── SECURITY.md
 └── README.md
@@ -267,6 +414,12 @@ Deploying: `dist/` is a plain static bundle, so any static host works (Vercel,
 Netlify, GitHub Pages, Cloudflare Pages). This repository is connected to Vercel
 and redeploys on every push to `main`.
 
+Optional — Google sync: copy `.env.example` to `.env`, fill in the six
+`VITE_FIREBASE_*` values and restart the dev server (see
+[Level 4](#level-4--cross-device-cloud-sync--google-authentication)). Guest mode
+needs no configuration at all; a build without the variables behaves exactly like
+the original local-first app.
+
 ---
 
 ## Usage guide
@@ -285,7 +438,11 @@ and redeploys on every push to `main`.
    completing it again never farms more XP, but the streak still counts a genuine
    completion day.
 7. **Log out or reset** — logging out keeps your data; reset deletes the profile,
-   missions, XP, streak and any saved AI key from this browser.
+   missions, XP, streak and any saved AI key from this browser, and from the
+   synced account when you are signed in.
+8. **Carry it to another device** — press **Continue with Google** and the same
+   missions open on your phone within seconds; whatever already existed in Guest
+   Mode is migrated on the first sign-in.
 
 Keyboard and accessibility: the mission editor traps focus, closes on `Escape`,
 labels every field, and announces validation errors with `role="alert"`.
@@ -355,8 +512,8 @@ account, sync spinner or "upgrade to Pro" banner.
 | **Setup before first deadline** | Open the tab, add or paste | Build/import a template, configure databases, views, properties | Create project, labels, filters, then add tasks one by one |
 | **Messy notice → missions** | AI Magic Paste extracts several deadlines, subjects and types at once | Not native; manual copy-paste into database rows | Single-task natural-language dates; no multi-deadline extraction |
 | **Student vocabulary** | Lab records, unit tests, vivas, submissions, semesters | Generic pages and properties you must model yourself | Generic tasks, projects and labels |
-| **Account & cloud requirement** | None — LocalStorage only, works offline | Account + cloud workspace required | Account + cloud sync required |
-| **Data ownership** | Everything stays in your browser; no server | Stored in Notion's cloud | Stored in Todoist's cloud |
+| **Account & cloud requirement** | Optional — Guest Mode needs no account and works offline; Google sign-in adds cross-device sync | Account + cloud workspace required | Account + cloud sync required |
+| **Data ownership** | Guest data stays in your browser; signed-in data sits in your own Firebase project and nowhere else | Stored in Notion's cloud | Stored in Todoist's cloud |
 | **Deadline pressure view** | Built-in urgency meter with explicit weighting | Must be hand-built with formulas | No aggregate pressure metric |
 | **Anti-gaming motivation** | 100 XP per mission, awarded once, sticky after reopen | None native | Karma points, but no per-task completion lock |
 | **Cost** | Free, MIT licensed | Free tier; paid for larger teams/AI | Free tier; paid for reminders and filters |
@@ -373,12 +530,23 @@ and then gets out of the way.
 
 ## Privacy & security
 
-- No backend, no analytics, no third-party scripts, no cookies.
+- Guest mode has no backend, no analytics, no third-party scripts and no cookies.
 - All data lives under `deadlineDost_user`, `deadlineDost_missions`,
   `deadlineDost_session` and the optional `deadlineDost_aiKey`.
+- Google sync is opt-in and **per account**: Firestore rules in
+  [`firestore.rules`](./firestore.rules) allow `request.auth.uid == userId` only,
+  so no student can read another student's missions. Signed-in data is stored in
+  the project owner's Firebase project, not a Deadline Dost server.
+- Signing out stops synchronising but leaves the local copy intact; the app keeps
+  working offline in either mode.
 - Every string passes through `cleanText` / `cleanMultiline`; nothing is rendered
   with `dangerouslySetInnerHTML`; parsed and cloud results are re-validated.
-- The default AI path makes **zero** network calls.
+- The default AI path makes **zero** network calls. The only network paths are
+  an explicit **Cloud Enhance** click (BYOK) and an explicit sign-in.
+- No `.env` file is tracked: `.gitignore` excludes `.env`, `.env.local` and the
+  rest of the `.env.*` family, with only [`.env.example`](./.env.example)
+  committed. Firebase web keys are public identifiers, protected by rules rather
+  than secrecy — but no private credential ever enters the repository.
 - Full details and the vulnerability disclosure process: [SECURITY.md](./SECURITY.md).
 
 ---
@@ -387,7 +555,8 @@ and then gets out of the way.
 
 ```bash
 npm test        # Vitest: date maths, classification, XP/sticky awards, streaks,
-                # urgency weighting, input validation, AI parsing, plan generation
+                # urgency weighting, input validation, AI parsing, plan generation,
+                # cloud merge/diff rules
 npm run build   # Vite production build into dist/
 ```
 
@@ -395,7 +564,11 @@ The suite covers the calendar helpers across DST boundaries, mission validation
 and sanitisation, one-time XP awards that survive reopen and storage
 normalisation, streak de-duplication, urgency weighting, multi-mission
 extraction from messy text, relative-date resolution, year rollover, and
-tactical step generation for every mission type.
+tactical step generation for every mission type. The sync suite adds the
+Guest↔cloud merge and diff rules: cloud wins on shared ids, guest-only missions
+are queued for upload, unchanged records are never re-written, and key-order
+differences are not mistaken for edits. Firebase itself is mocked away — no
+project, credentials or network are needed to run the tests.
 
 ---
 
