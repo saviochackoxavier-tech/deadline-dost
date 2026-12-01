@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Deadline Dost cloud sync rules.
+//
+// Deploy with:  firebase deploy --only firestore:rules
+// A student can only ever read or write their own uid subtree. Guest users never
+// touch Firestore, and no client can list other students' missions.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+
+      match /missions/{missionId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+    }
+  }
+}
