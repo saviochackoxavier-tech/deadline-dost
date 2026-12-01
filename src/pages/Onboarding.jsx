@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { Brand } from '../components/Shell.jsx';
 import { Icon } from '../components/Icons.jsx';
+import { GoogleSignInButton, cloudStatusCopy } from '../components/GoogleAuth.jsx';
 import { initials, profileMeta } from '../lib/profile.js';
 import { LIMITS } from '../lib/text.js';
 
@@ -19,7 +20,7 @@ const HIGHLIGHTS = [
   {
     icon: 'shield',
     title: 'Your device, your data',
-    copy: 'A local-first prototype: everything lives in this browser, nothing is uploaded.',
+    copy: 'Guest mode keeps everything in this browser. Sign in with Google to carry the same missions across mobile and laptop.',
   },
 ];
 
@@ -42,10 +43,29 @@ function Field({ id, label, error, hint, children }) {
 }
 
 export default function Onboarding() {
-  const { user, createProfile, startDemo, continueSession, resetAll, confirm, issues, dismissIssues } = useApp();
+  const {
+    user,
+    authUser,
+    cloudStatus,
+    cloudError,
+    createProfile,
+    startDemo,
+    continueSession,
+    resetAll,
+    confirm,
+    issues,
+    dismissIssues,
+  } = useApp();
   const [form, setForm] = useState({ name: '', course: '', university: '', semester: '' });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
+
+  // A Google account already knows the student's name — never retype it.
+  useEffect(() => {
+    const name = authUser?.displayName;
+    if (!name) return;
+    setForm((prev) => (prev.name ? prev : { ...prev, name }));
+  }, [authUser?.displayName]);
 
   const update = (field) => (event) => {
     const { value } = event.target;
@@ -133,7 +153,7 @@ export default function Onboarding() {
 
           <p className="mt-8 flex items-center gap-2 text-[11px] text-muted/80">
             <Icon name="info" className="h-3.5 w-3.5 shrink-0" />
-            Frontend prototype — a local profile, not a secure account login.
+            Guest mode needs no account. Sign in with Google when you want your missions on every device.
           </p>
         </section>
 
@@ -186,6 +206,18 @@ export default function Onboarding() {
                 </p>
 
                 <div className="mt-5 space-y-4">
+                  {authUser ? (
+                    <div className="rounded-xl border border-line bg-abyss/50 p-3">
+                      <p className="text-xs font-semibold text-ink">
+                        Signed in as {authUser.email ?? authUser.displayName}
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                        {cloudStatusCopy(cloudStatus, cloudError)} Finish this once and it follows you to every
+                        device.
+                      </p>
+                    </div>
+                  ) : null}
+
                   <Field id="profile-name" label="Full name" error={errors.name}>
                     <input
                       id="profile-name"
@@ -259,6 +291,22 @@ export default function Onboarding() {
                   <Icon name="arrowRight" className="h-4 w-4" />
                 </button>
 
+                {authUser ? null : (
+                  <>
+                    <div className="mt-5 flex items-center gap-3">
+                      <span className="h-px flex-1 bg-line" />
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">
+                        or copy to every device
+                      </span>
+                      <span className="h-px flex-1 bg-line" />
+                    </div>
+                    <GoogleSignInButton className="mt-4" label="Continue with Google" />
+                    <p className="mt-1.5 text-center text-[11px] leading-relaxed text-muted">
+                      Sign in to sync missions across your mobile and laptop.
+                    </p>
+                  </>
+                )}
+
                 <div className="mt-5 flex items-center gap-3">
                   <span className="h-px flex-1 bg-line" />
                   <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-muted">or</span>
@@ -277,7 +325,8 @@ export default function Onboarding() {
           </div>
 
           <p className="mt-4 text-center text-[11px] leading-relaxed text-muted/80">
-            No account is created and no data leaves this browser.
+            Guest mode keeps everything in this browser. Signing in syncs your missions through your own Google
+            account.
           </p>
         </section>
       </div>

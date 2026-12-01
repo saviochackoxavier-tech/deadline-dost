@@ -7,9 +7,11 @@ import { initials, profileMeta } from '../lib/profile.js';
 import { summarizeMissions } from '../lib/missions.js';
 import { todayKey } from '../lib/date.js';
 import { clearAiKey, readAiKey, writeAiKey } from '../lib/storage.js';
+import { GoogleAccountSummary, GoogleSignInButton } from '../components/GoogleAuth.jsx';
 
 export default function Profile() {
-  const { user, missions, logout, resetAll, confirm } = useApp();
+  const { user, missions, logout, resetAll, confirm, authUser, authConfigured, cloudStatus, cloudError } =
+    useApp();
   const base = todayKey();
   const [aiKey, setAiKey] = useState('');
   const [aiSaved, setAiSaved] = useState(() => Boolean(readAiKey()));
@@ -60,9 +62,49 @@ export default function Profile() {
           Your student record
         </h1>
         <p className="mt-1.5 text-sm text-muted">
-          Stored only in this browser. Logging out keeps your profile and missions; resetting deletes them.
+          {authUser
+            ? 'Saved to your browser and synced to your Google account. Logging out keeps everything; resetting deletes it.'
+            : 'Stored only in this browser. Sign in with Google to sync your missions across devices.'}
         </p>
       </header>
+
+      <Panel className="p-5">
+        <SectionHeading
+          eyebrow="Account"
+          title={authUser ? 'Google cloud sync' : 'Guest mode'}
+          description={
+            authUser
+              ? 'Your missions live in your own Firestore account, so the same list opens on your phone and your laptop.'
+              : 'No account needed. Missions stay on this device until you sign in with Google.'
+          }
+        />
+
+        <div className="mt-4">
+          {authUser ? (
+            <div className="space-y-3">
+              <GoogleAccountSummary />
+              <button type="button" className="btn btn-ghost btn-sm" onClick={logout}>
+                <Icon name="logout" className="h-3.5 w-3.5" />
+                Sign out of Google
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2 sm:max-w-xs">
+              <GoogleSignInButton label="Continue with Google" />
+              <p className="text-[11px] leading-relaxed text-muted">
+                {authConfigured
+                  ? 'Any missions already on this device are moved into your account the first time you sign in.'
+                  : 'Cloud sync is not configured in this build. Add the Firebase environment variables to enable it.'}
+              </p>
+            </div>
+          )}
+          {cloudStatus === 'error' && authUser ? (
+            <p role="status" className="mt-2 text-[11px] leading-relaxed text-urgent">
+              {cloudError}
+            </p>
+          ) : null}
+        </div>
+      </Panel>
 
       <Panel className="p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -105,7 +147,11 @@ export default function Profile() {
         <SectionHeading
           eyebrow="Session"
           title="Log out or reset"
-          description="Logging out ends this session without touching your saved data. Reset removes the profile, missions, XP and streak from this browser."
+          description={
+            authUser
+              ? 'Logging out ends this session without touching your data. Reset removes the profile, missions, XP and streak from this browser and your synced account.'
+              : 'Logging out ends this session without touching your saved data. Reset removes the profile, missions, XP and streak from this browser.'
+          }
         />
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
           <button type="button" className="btn btn-ghost" onClick={logout}>
@@ -118,8 +164,10 @@ export default function Profile() {
           </button>
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-muted">
-          Reset asks for confirmation first. There is no cloud backup — this prototype saves everything to
-          LocalStorage on this device.
+          Reset asks for confirmation first.{' '}
+          {authUser
+            ? 'Your cloud missions and synced profile are deleted too, so the reset cannot be undone from another device.'
+            : 'There is no cloud backup while you stay in guest mode — everything is saved to LocalStorage on this device.'}
         </p>
       </Panel>
 
@@ -190,6 +238,11 @@ export default function Profile() {
           <li>
             <span className="font-mono text-[11px] text-ink">deadlineDost_session</span> — whether you are
             currently logged in on this browser.
+          </li>
+          <li>
+            Your Google account holds a synced copy in Cloud Firestore under{' '}
+            <span className="font-mono text-[11px] text-ink">users/{'{uid}'}/missions</span>, readable only by
+            you. LocalStorage stays the offline copy, so the app still opens without a network.
           </li>
           {aiSaved ? (
             <li>
