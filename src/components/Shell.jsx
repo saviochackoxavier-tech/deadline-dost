@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext.jsx';
 import { initials } from '../lib/profile.js';
 import { Icon } from './Icons.jsx';
+import { GoogleSignInButton, cloudStatusCopy } from './GoogleAuth.jsx';
 
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -31,7 +32,7 @@ export function Brand({ compact = false }) {
 }
 
 export default function Shell({ view, onNavigate, onNewMission, children }) {
-  const { user, logout, resetAll, confirm } = useApp();
+  const { user, logout, resetAll, confirm, authUser, cloudStatus, cloudError } = useApp();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
 
@@ -113,12 +114,15 @@ export default function Shell({ view, onNavigate, onNewMission, children }) {
 
         <div className="mt-6 rounded-xl border border-line bg-panel/60 p-3">
           <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
-            <Icon name="info" className="h-3 w-3" />
-            Local prototype
+            <Icon name={authUser ? 'shield' : 'info'} className="h-3 w-3" />
+            {authUser ? 'Cloud sync on' : 'Guest mode'}
           </p>
           <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
-            Everything is stored in this browser only. There is no account or server sync.
+            {authUser
+              ? cloudStatusCopy(cloudStatus, cloudError)
+              : 'Missions are saved in this browser only. Sign in to sync them across mobile and laptop.'}
           </p>
+          {authUser ? null : <GoogleSignInButton className="mt-2" compact />}
         </div>
 
         <div className="relative mt-auto pt-4" ref={menuRef}>
@@ -129,12 +133,21 @@ export default function Shell({ view, onNavigate, onNewMission, children }) {
             aria-haspopup="menu"
             className="flex w-full items-center gap-3 rounded-xl border border-line bg-panel/70 px-3 py-2.5 text-left transition hover:bg-panel"
           >
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/15 text-xs font-semibold text-gold">
-              {initials(user.name)}
-            </span>
+            {authUser?.photoURL ? (
+              <img
+                src={authUser.photoURL}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 shrink-0 rounded-full border border-gold/30 object-cover"
+              />
+            ) : (
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-gold/30 bg-gold/15 text-xs font-semibold text-gold">
+                {initials(user.name)}
+              </span>
+            )}
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold text-ink">{user.name}</span>
-              <span className="block truncate text-[11px] text-muted">{user.course}</span>
+              <span className="block truncate text-[11px] text-muted">{authUser?.email ?? user.course}</span>
             </span>
             <Icon name={menuOpen ? 'chevronDown' : 'chevronUp'} className="h-4 w-4 shrink-0 text-muted" />
           </button>
@@ -144,6 +157,20 @@ export default function Shell({ view, onNavigate, onNewMission, children }) {
               role="menu"
               className="absolute bottom-full left-0 mb-2 w-full overflow-hidden rounded-xl border border-line bg-panel shadow-xl shadow-black/50"
             >
+              {authUser ? (
+                <div className="border-b border-line px-3 py-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">
+                    Signed in as
+                  </p>
+                  <p className="mt-0.5 truncate text-xs font-semibold text-ink">
+                    {authUser.email ?? authUser.displayName ?? 'Google account'}
+                  </p>
+                </div>
+              ) : (
+                <div className="border-b border-line p-2">
+                  <GoogleSignInButton compact label="Sign in with Google" />
+                </div>
+              )}
               <button
                 type="button"
                 role="menuitem"
@@ -191,9 +218,18 @@ export default function Shell({ view, onNavigate, onNewMission, children }) {
               type="button"
               onClick={() => onNavigate('profile')}
               aria-label="Open profile"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-panel text-[11px] font-semibold text-gold"
+              className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border border-line bg-panel text-[11px] font-semibold text-gold"
             >
-              {initials(user.name)}
+              {authUser?.photoURL ? (
+                <img
+                  src={authUser.photoURL}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                initials(user.name)
+              )}
             </button>
           </div>
         </header>

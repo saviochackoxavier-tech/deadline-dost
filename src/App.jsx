@@ -5,6 +5,7 @@ import MissionEditor from './components/MissionEditor.jsx';
 import ConfirmDialog from './components/ConfirmDialog.jsx';
 import Toast from './components/Toast.jsx';
 import { Icon } from './components/Icons.jsx';
+import { GoogleSignInButton } from './components/GoogleAuth.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Missions from './pages/Missions.jsx';
@@ -19,7 +20,8 @@ const VIEWS = {
 };
 
 export default function App() {
-  const { user, session, issues, saveFailed, dismissIssues, confirmState, settleConfirm } = useApp();
+  const { user, session, authUser, authReady, issues, saveFailed, dismissIssues, confirmState, settleConfirm } =
+    useApp();
   const [view, setView] = useState('dashboard');
   const [editor, setEditor] = useState({ open: false, mission: null, prefill: null });
 
@@ -49,6 +51,15 @@ export default function App() {
     setEditor({ open: true, mission, prefill: null });
   }, []);
 
+  // Wait for the stored Google session before deciding which screen to show.
+  if (!authReady) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-midnight">
+        <p className="text-xs text-muted">Checking your session…</p>
+      </div>
+    );
+  }
+
   if (!user || !session) {
     return (
       <>
@@ -63,6 +74,19 @@ export default function App() {
   return (
     <>
       <Shell view={view} onNavigate={setView} onNewMission={handleNewMission}>
+        {authUser ? null : (
+          <div className="mb-4 flex flex-col gap-3 rounded-xl border border-cyan/25 bg-cyan/[0.06] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="flex items-start gap-2 text-xs leading-relaxed text-ink/90">
+              <Icon name="info" className="mt-0.5 h-4 w-4 shrink-0 text-cyan" />
+              <span>
+                <span className="font-semibold text-ink">Guest Mode:</span> sign in with Google to sync your
+                missions across mobile and laptop.
+              </span>
+            </p>
+            <GoogleSignInButton className="shrink-0 sm:w-56" compact />
+          </div>
+        )}
+
         {issues.length > 0 || saveFailed ? (
           <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
             <div className="flex-1 space-y-2">
