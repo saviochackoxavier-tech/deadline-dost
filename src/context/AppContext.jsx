@@ -10,6 +10,23 @@ import {
 } from '../lib/missions.js';
 import { generateTacticalSteps, regenerateTacticalSteps } from '../lib/aiEngine.js';
 import { createDemoData } from '../lib/demo.js';
+import {
+  describeFirebaseError,
+  isFirebaseConfigured,
+  loadFirebase,
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  watchAuth,
+} from '../lib/firebase.js';
+import {
+  deleteCloudData,
+  fetchCloudProfile,
+  pushCloudMissions,
+  saveCloudProfile,
+  subscribeCloudMissions,
+  syncMissionChanges,
+} from '../lib/syncEngine.js';
+import { diffMissions, mergeMissions, missionsEqual } from '../lib/syncMerge.js';
 
 const AppContext = createContext(null);
 
@@ -44,13 +61,44 @@ export function AppProvider({ children }) {
   const [issuesDismissed, setIssuesDismissed] = useState(false);
   const [toast, setToast] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
+  // Google account state. `authReady` gates the first paint so a returning
+  // student never sees the onboarding screen for one frame before their cloud
+  // profile arrives.
+  const [authUser, setAuthUser] = useState(null);
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
+  const [cloudStatus, setCloudStatus] = useState(isFirebaseConfigured ? 'connecting' : 'off');
+  const [cloudError, setCloudError] = useState('');
   const confirmResolver = useRef(null);
   const missionsRef = useRef(state.missions);
+  const userRef = useRef(state.user);
+  const authUserRef = useRef(null);
+  const servicesRef = useRef(null);
+  // Which uid has already had its Guest Mode missions merged in.
+  const migratedRef = useRef('');
   const toastTimer = useRef(null);
 
   useEffect(() => {
     missionsRef.current = state.missions;
   }, [state.missions]);
+
+  useEffect(() => {
+    userRef.current = state.user;
+  }, [state.user]);
+
+  const markCloudError = useCallback((error) => {
+    setCloudStatus('error');
+    setCloudError(describeFirebaseError(error));
+  }, []);
+
+  /** Apply a cloud snapshot locally without echoing it back to Firestore. */
+  const applyCloudMissions = useCallback((missions) => {
+    const normalized = Array.isArray(missions) ? missions : [];
+    missionsRef.current = normalized;
+    storage.writeMissions(normalized);
+    setState((prev) =>
+      missionsEqual(prev.missions, normalized) ? prev : { ...prev, missions: normalized, saveFailed: false },
+    );
+  }, []);
 
   const notify = useCallback((message, tone = 'info') => {
     setToast({ message, tone, id: Date.now() });
@@ -68,12 +116,160 @@ export function AppProvider({ children }) {
   const dismissToast = useCallback(() => setToast(null), []);
   const dismissIssues = useCallback(() => setIssuesDismissed(true), []);
 
-  /** Write-through persistence: the UI never shows state that was not saved first. */
-  const commitMissions = useCallback((next) => {
-    missionsRef.current = next;
-    const saved = storage.writeMissions(next);
-    setState((prev) => ({ ...prev, missions: next, saveFailed: !saved }));
+  /**
+   * Write-through persistence: the UI never shows state that was not saved first.
+   * LocalStorage stays the offline copy even when signed in; the same change is
+   * pushed to Firestore so every signed-in device converges.
+   */
+  const commitMissions = useCallback(
+    (next) => {
+      const previous = missionsRef.current;
+      missionsRef.current = next;
+      const saved = storage.writeMissions(next);
+      setState((prev) => ({ ...prev, missions: next, saveFailed: !saved }));
+
+      const account = authUserRef.current;
+      const db = servicesRef.current?.db;
+      if (!account || !db) return;
+
+      const { upserts, removedIds } = diffMissions(previous, next);
+      if (upserts.length === 0 && removedIds.length === 0) return;
+
+      setCloudStatus('syncing');
+      syncMissionChanges(db, account.uid, upserts, removedIds)
+        .then(() => {
+          setCloudStatus('synced');
+          setCloudError('');
+        })
+        .catch(markCloudError);
+    },
+    [markCloudError],
+  );
+
+  /** Track the Google session. Persistence is local, so a reload keeps it. */
+  useEffect(() => {
+    if (!isFirebaseConfigured) return undefined;
+    let cancelled = false;
+    let unsubscribe = null;
+
+    (async () => {
+      try {
+        const services = await loadFirebase();
+        if (cancelled) return;
+        if (!services) {
+          setAuthReady(true);
+          return;
+        }
+        servicesRef.current = services;
+
+        const stop = await watchAuth(
+          (account) => {
+            authUserRef.current = account;
+            setAuthUser(account);
+            setAuthReady(true);
+            if (account) {
+              setCloudStatus((status) => (status === 'error' ? status : 'syncing'));
+            } else {
+              migratedRef.current = '';
+              setCloudStatus('off');
+              setCloudError('');
+            }
+          },
+          (error) => {
+            setAuthReady(true);
+            setCloudStatus('error');
+            setCloudError(describeFirebaseError(error));
+          },
+        );
+
+        if (cancelled) stop();
+        else unsubscribe = stop;
+      } catch (error) {
+        if (!cancelled) {
+          setAuthReady(true);
+          setCloudStatus('error');
+          setCloudError(describeFirebaseError(error));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
   }, []);
+
+  /**
+   * Load the account's profile and missions, migrate anything created in Guest
+   * Mode, then keep the list live through `onSnapshot`.
+   */
+  useEffect(() => {
+    if (!authUser) return undefined;
+    const uid = authUser.uid;
+    let cancelled = false;
+    let unsubscribe = null;
+
+    (async () => {
+      setCloudStatus('syncing');
+      try {
+        const services = await loadFirebase();
+        if (cancelled || !services) return;
+        servicesRef.current = services;
+        const db = services.db;
+
+        const cloudProfile = await fetchCloudProfile(db, uid);
+        if (cancelled) return;
+
+        // A profile set up before signing in (or an account created on another
+        // device) travels with the account.
+        const profile = cloudProfile ?? userRef.current;
+        if (!cloudProfile && profile) await saveCloudProfile(db, uid, profile, authUser.email ?? '');
+        if (cancelled) return;
+
+        if (profile) {
+          storage.writeUser(profile);
+          storage.writeSession(true);
+          setState((prev) => ({ ...prev, user: profile, session: true }));
+        }
+
+        unsubscribe = await subscribeCloudMissions(
+          db,
+          uid,
+          (cloudMissions) => {
+            if (cancelled) return;
+
+            if (migratedRef.current !== uid) {
+              // First snapshot for this account: keep both sides.
+              migratedRef.current = uid;
+              const { missions, localOnly } = mergeMissions(missionsRef.current, cloudMissions);
+              if (localOnly.length > 0) {
+                pushCloudMissions(db, uid, localOnly).catch(markCloudError);
+              }
+              applyCloudMissions(missions);
+              setCloudStatus('synced');
+              return;
+            }
+
+            applyCloudMissions(cloudMissions);
+            setCloudStatus('synced');
+            setCloudError('');
+          },
+          markCloudError,
+        );
+        if (cancelled && unsubscribe) {
+          unsubscribe();
+          unsubscribe = null;
+        }
+      } catch (error) {
+        if (!cancelled) markCloudError(error);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [authUser?.uid, applyCloudMissions, markCloudError]);
 
   const settleConfirm = useCallback((value) => {
     const resolver = confirmResolver.current;
@@ -105,14 +301,21 @@ export function AppProvider({ children }) {
 
       const user = buildProfile(values);
       storage.writeUser(user);
-      storage.writeMissions([]);
       storage.writeSession(true);
       missionsRef.current = [];
       setState((prev) => ({ ...prev, user, missions: [], session: true }));
+
+      // Signed in: the profile belongs to the Google account, not one device.
+      const account = authUserRef.current;
+      const services = servicesRef.current;
+      if (account && services) {
+        saveCloudProfile(services.db, account.uid, user, account.email ?? '').catch(markCloudError);
+      }
+
       notify(`Welcome, ${values.name.split(' ')[0]}. Your command centre is ready.`, 'success');
       return { ok: true };
     },
-    [notify],
+    [markCloudError, notify],
   );
 
   const startDemo = useCallback(() => {
@@ -134,19 +337,62 @@ export function AppProvider({ children }) {
     setState((prev) => ({ ...prev, session: true }));
   }, [state.user]);
 
-  const logout = useCallback(() => {
+  const logout = useCallback(async () => {
+    const account = authUserRef.current;
     storage.writeSession(false);
     setState((prev) => ({ ...prev, session: false }));
+
+    if (account && isFirebaseConfigured) {
+      try {
+        await signOutGoogleAccount();
+        notify('Signed out. Your missions stay in the cloud and on this device.', 'info');
+      } catch (error) {
+        notify(describeFirebaseError(error), 'info');
+      }
+      return;
+    }
     notify('Logged out. Your profile and missions stay saved on this device.', 'info');
   }, [notify]);
 
-  const resetAll = useCallback(() => {
+  const signInWithGoogle = useCallback(async () => {
+    if (!isFirebaseConfigured) {
+      return {
+        ok: false,
+        error:
+          'Google sign-in is not configured in this build. Add the Firebase keys from .env.example to your environment, then redeploy.',
+      };
+    }
+    try {
+      const result = await signInWithGoogleAccount();
+      if (!result.supported) {
+        return { ok: false, error: 'Google sign-in is not available in this build.' };
+      }
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: describeFirebaseError(error) };
+    }
+  }, []);
+
+  const resetAll = useCallback(async () => {
     storage.clearAll();
     missionsRef.current = [];
     setState((prev) => ({ ...prev, user: null, missions: [], session: false, issues: [], saveFailed: false }));
     setIssuesDismissed(true);
+
+    // Resetting while signed in must also clear the synced copy, otherwise it
+    // would stream straight back from Firestore.
+    const account = authUserRef.current;
+    const services = servicesRef.current;
+    if (account && services) {
+      migratedRef.current = account.uid;
+      try {
+        await deleteCloudData(services.db, account.uid);
+      } catch (error) {
+        markCloudError(error);
+      }
+    }
     notify('Application data cleared.', 'info');
-  }, [notify]);
+  }, [markCloudError, notify]);
 
   const addMission = useCallback(
     (input) => {
@@ -284,6 +530,12 @@ export function AppProvider({ children }) {
       user: state.user,
       missions: state.missions,
       session: state.session,
+      authUser,
+      authReady,
+      authConfigured: isFirebaseConfigured,
+      cloudStatus,
+      cloudError,
+      signInWithGoogle,
       saveFailed: state.saveFailed,
       issues: issuesDismissed ? [] : state.issues,
       toast,
@@ -310,6 +562,11 @@ export function AppProvider({ children }) {
       state.user,
       state.missions,
       state.session,
+      authUser,
+      authReady,
+      cloudStatus,
+      cloudError,
+      signInWithGoogle,
       state.saveFailed,
       issuesDismissed,
       state.issues,
